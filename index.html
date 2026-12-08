@@ -1448,6 +1448,20 @@ input[type="range"]::-moz-range-thumb { width: 9px; height: 9px; border: 2px sol
 }
 @media print { .app-shell { height: auto; overflow: visible; } }
 
+.extensions-box { width: min(810px, 95vw); max-height: 88vh; max-height: 88dvh; overflow-y: auto; }
+.extensions-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 13px; }
+.extensions-grid .panel-section { min-width: 0; }
+.extensions-grid p { color: var(--text-muted); margin: 5px 0; }
+.extensions-grid .btn-group { flex-wrap: wrap; margin: 8px 0; }
+.extension-row { display: grid; grid-template-columns: 72px minmax(0,1fr); gap: 8px; align-items: center; margin: 8px 0; }
+.extension-row input { width: 100%; min-width: 0; text-align: left; }
+.extension-status { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+#roomStatus, #sensorStatus { color: var(--text); }
+#roomLaunch { color: var(--accent); font-weight: 700; }
+@media (max-width: 760px) {
+  .extensions-grid { grid-template-columns: 1fr; }
+  .nav-tabs .nav-btn { padding-inline: 4px; }
+}
   </style>
 </head>
 <body>
@@ -1492,6 +1506,7 @@ input[type="range"]::-moz-range-thumb { width: 9px; height: 9px; border: 2px sol
         <button class="nav-btn" data-view="missions" id="navMissions">任务挑战</button>
         <button class="nav-btn" data-view="principles" id="navPrinciples">原理探索</button>
         <button class="nav-btn" data-view="report" id="navReport">实验报告</button>
+        <button class="nav-btn" id="btnExtensions" aria-haspopup="dialog" title="扩展实验">扩展</button>
         <button class="nav-btn" id="btnHelp">帮助 <svg class="ui-icon" aria-hidden="true"><use href="#icon-help"/></svg></button>
       </nav>
     </header>
@@ -1993,6 +2008,43 @@ input[type="range"]::-moz-range-thumb { width: 9px; height: 9px; border: 2px sol
   </div>
 
   <!-- 关卡评分结果弹窗 -->
+  <div class="modal-backdrop hidden" id="extensionsModal">
+    <section class="modal-box extensions-box" role="dialog" aria-modal="true" aria-labelledby="extensionsTitle">
+      <div class="modal-head">
+        <strong id="extensionsTitle">扩展实验</strong>
+        <button type="button" class="btn sm" id="btnCloseExtensions">关闭</button>
+      </div>
+      <div class="extensions-grid">
+        <section class="panel-section" aria-labelledby="roomTitle">
+          <h2 class="sec-title" id="roomTitle">多人协作</h2>
+          <p>共享自由实验的参数、播放状态、轨迹和读数。各成员可以调参，参考系和视角由各自选择。</p>
+          <p id="roomLaunch">运行 node lab-server.js --lan 后，从协作服务地址打开页面。</p>
+          <label class="extension-row">昵称 <input class="num-input" id="roomName" maxlength="24" placeholder="实验成员"></label>
+          <label class="extension-row">房间码 <input class="num-input" id="roomCode" maxlength="8" spellcheck="false" autocomplete="off" placeholder="8 位房间码"></label>
+          <div class="btn-group">
+            <button class="btn primary" id="btnCreateRoom" disabled>创建房间</button>
+            <button class="btn" id="btnJoinRoom" disabled>加入房间</button>
+            <button class="btn" id="btnLeaveRoom" hidden>退出房间</button>
+          </div>
+          <p class="extension-status" id="roomStatus" role="status">协作服务待检测</p>
+          <p class="extension-status" id="roomMembers"></p>
+        </section>
+
+        <section class="panel-section" aria-labelledby="sensorTitle">
+          <h2 class="sec-title" id="sensorTitle">手机加速度计</h2>
+          <p>用手机浏览器打开 HTTPS 版。以当前角度校准，再倾斜手机，可用实测倾角调整飞船入射角。</p>
+          <div class="btn-group">
+            <button class="btn primary" id="btnSensorToggle">读取传感器</button>
+            <button class="btn" id="btnSensorZero" disabled>以当前位置为零</button>
+            <button class="btn" id="btnSensorApply" disabled>应用到入射角</button>
+          </div>
+          <p class="extension-status" id="sensorStatus" role="status">等待授权读取传感器</p>
+          <p class="extension-status" id="sensorValues">加速度读数待采集</p>
+        </section>
+      </div>
+    </section>
+  </div>
+
   <div class="modal-backdrop hidden" id="missionModal">
     <div class="modal-box">
       <div class="modal-head">
@@ -4627,6 +4679,17 @@ input[type="range"]::-moz-range-thumb { width: 9px; height: 9px; border: 2px sol
   // =========================================================================
   // SimulationState: 仿真核心状态容器（物理与渲染解耦）
   // =========================================================================
+  const LAB_PARAMETER_RANGES = {
+    planetMassMJ: [0.1, 3],
+    planetRadiusRJ: [0.5, 2],
+    planetSpeedKms: [0, 30],
+    planetAngleDeg: [0, 360],
+    shipSpeedKms: [5, 80],
+    shipAngleDeg: [0, 360],
+    impactOffsetRp: [-30, 30]
+  };
+  const LAB_TIME_SCALES = [1, 10, 100, 500, 1000, 2500, 5000, 10000];
+
   class SimulationState {
     constructor() {
       const saved = StorageManager.load();
@@ -4686,6 +4749,12 @@ input[type="range"]::-moz-range-thumb { width: 9px; height: 9px; border: 2px sol
       // 仅改变观察参考系，绝不修改物理状态
       this.frame = frame;
       StorageManager.saveSettings({ frame });
+    }
+
+    play() {
+      if (!['ready', 'running'].includes(this.state.status)) this.resetSimulation();
+      this.running = true;
+      if (this.state.status === 'ready') this.state.status = 'running';
     }
 
     stepPhysics(realDtSeconds) {
@@ -4871,6 +4940,295 @@ input[type="range"]::-moz-range-thumb { width: 9px; height: 9px; border: 2px sol
   // =========================================================================
   // UIController: 总控界面绑定、动画主循环、关卡/测验/报告/AI 交互
   // =========================================================================
+
+  class LabExtensions {
+    constructor(app) {
+      this.app = app;
+      this.room = null;
+      this.available = false;
+      this.roomRequest = false;
+      this.commands = Promise.resolve();
+      this.sensorActive = false;
+      this.sensorPending = false;
+      this.sensorSample = null;
+
+      const ids = [
+        'btnExtensions', 'extensionsModal', 'btnCloseExtensions',
+        'roomLaunch', 'roomName', 'roomCode', 'btnCreateRoom', 'btnJoinRoom',
+        'btnLeaveRoom', 'roomStatus', 'roomMembers', 'btnSensorToggle',
+        'btnSensorZero', 'btnSensorApply', 'sensorStatus', 'sensorValues'
+      ];
+      this.ui = Object.fromEntries(ids.map(id => [id, document.getElementById(id)]));
+      this.onMotion = event => this.acceptMotion(event);
+
+      this.ui.btnExtensions.addEventListener('click', () => {
+        this.ui.extensionsModal.classList.remove('hidden');
+        this.ui.btnCloseExtensions.focus();
+        if (!this.room) void this.checkService();
+      });
+      this.ui.btnCloseExtensions.addEventListener('click', () => this.closePanel());
+      this.ui.extensionsModal.addEventListener('click', event => {
+        if (event.target === this.ui.extensionsModal) this.closePanel();
+      });
+      this.ui.extensionsModal.addEventListener('keydown', event => {
+        if (event.key === 'Escape') this.closePanel();
+      });
+      this.ui.btnCreateRoom.addEventListener('click', () => this.enterRoom(false));
+      this.ui.btnJoinRoom.addEventListener('click', () => this.enterRoom(true));
+      this.ui.btnLeaveRoom.addEventListener('click', () => this.leaveRoom());
+      this.ui.btnSensorToggle.addEventListener('click', () => this.toggleSensor());
+      this.ui.btnSensorZero.addEventListener('click', () => this.zeroSensor());
+      this.ui.btnSensorApply.addEventListener('click', () => this.applySensor());
+      window.addEventListener('pagehide', () => this.stopSensor());
+    }
+
+    closePanel() {
+      this.ui.extensionsModal.classList.add('hidden');
+      this.ui.btnExtensions.focus();
+    }
+
+    roomControls() {
+      const joined = Boolean(this.room);
+      this.ui.roomName.disabled = joined || this.roomRequest;
+      this.ui.roomCode.readOnly = joined;
+      this.ui.btnCreateRoom.disabled = !this.available || joined || this.roomRequest;
+      this.ui.btnJoinRoom.disabled = !this.available || joined || this.roomRequest;
+      this.ui.btnLeaveRoom.hidden = !joined;
+      this.ui.btnExtensions.textContent = joined ? '协作中' : '扩展';
+    }
+
+    async checkService() {
+      this.available = false;
+      if (/^https?:$/.test(location.protocol) && !location.hostname.endsWith('.github.io')) {
+        try {
+          const response = await fetch('/api/rooms/status');
+          if (response.ok) this.available = (await response.json()).roomApi === 1;
+        } catch {
+          // 单文件离线和普通静态托管没有协作 API。
+        }
+      }
+      if (this.room) return;
+      this.ui.roomLaunch.hidden = this.available;
+      this.ui.roomStatus.textContent = this.available ? '协作服务已连接' : '当前可使用单人实验。打开局域网协作服务地址后即可创建或加入房间。';
+      this.roomControls();
+    }
+
+    async post(path, body, keepalive = false) {
+      const response = await fetch(path, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        keepalive
+      });
+      return response.json();
+    }
+
+    async enterRoom(join) {
+      if (!this.available || this.room || this.roomRequest) return;
+      if (this.app.sim.activeMission) {
+        this.ui.roomStatus.textContent = '请先退出关卡挑战，再进入共享自由实验。';
+        return;
+      }
+      const code = this.ui.roomCode.value.trim().toUpperCase();
+      if (join && !/^[A-F0-9]{8}$/.test(code)) {
+        this.ui.roomStatus.textContent = '请输入 8 位房间码。';
+        return;
+      }
+
+      this.roomRequest = true;
+      this.roomControls();
+      try {
+        const path = join ? `/api/rooms/${code}/join` : '/api/rooms';
+        const data = await this.post(path, {
+          name: this.ui.roomName.value,
+          params: this.app.sim.params,
+          preset: this.app.sim.currentPresetId
+        });
+        if (data.error) throw new Error(data.error);
+        if (this.app.sim.activeMission) {
+          await this.post(`/api/rooms/${data.snapshot.room}/leave`, { key: data.key });
+          throw new Error('已进入关卡挑战，请先退出挑战。');
+        }
+        const membership = { code: data.snapshot.room, key: data.key, sequence: -1, revision: -1 };
+        this.room = membership;
+        this.ui.roomCode.value = membership.code;
+        this.receive(data.snapshot);
+        const channel = new EventSource(`/api/rooms/${membership.code}/events?key=${encodeURIComponent(membership.key)}`);
+        membership.channel = channel;
+        channel.onmessage = ({ data: packet }) => {
+          if (this.room === membership) this.receive(JSON.parse(packet));
+        };
+        channel.onerror = () => {
+          if (this.room === membership) this.ui.roomStatus.textContent = `房间 ${membership.code} · 正在重连`;
+        };
+      } catch (error) {
+        this.ui.roomStatus.textContent = error.message || '协作连接失败。';
+      } finally {
+        this.roomRequest = false;
+        this.roomControls();
+      }
+    }
+
+    leaveRoom() {
+      const membership = this.room;
+      if (!membership) return;
+      membership.channel?.close();
+      this.room = null;
+      this.app.sim.running = false;
+      this.app.updateTelemetry();
+      this.app.renderFrame();
+      this.ui.roomMembers.textContent = '';
+      this.ui.roomStatus.textContent = '已退出协作。当前结果保留，可在本机继续操作。';
+      this.roomControls();
+      void this.post(`/api/rooms/${membership.code}/leave`, { key: membership.key }, true).catch(() => {});
+    }
+
+    send(type, details = {}) {
+      const membership = this.room;
+      if (!membership) return false;
+      this.commands = this.commands.then(async () => {
+        if (this.room !== membership) return;
+        const message = await this.post(`/api/rooms/${membership.code}/action`, {
+          key: membership.key, revision: membership.revision, action: { type, ...details }
+        });
+        if (this.room !== membership) return;
+        if (message.snapshot) this.receive(message.snapshot);
+        if (message.error) {
+          this.app.syncControlsFromParams();
+          this.app.showToast(message.error);
+        }
+      }).catch(() => {
+        if (this.room !== membership) return;
+        this.app.syncControlsFromParams();
+        this.app.showToast('协作操作未发送，请检查连接。');
+      });
+      return true;
+    }
+
+    receive(packet) {
+      const room = this.room;
+      if (!room || packet.room !== room.code || packet.sequence <= room.sequence) return;
+      const first = room.sequence < 0;
+      const changed = room.revision !== packet.revision;
+      room.sequence = packet.sequence;
+      room.revision = packet.revision;
+      const sim = this.app.sim;
+      const paramsChanged = first || Object.keys(LAB_PARAMETER_RANGES).some(key => sim.params[key] !== packet.params[key]);
+      const previousStatus = sim.state.status;
+      sim.params = packet.params;
+      sim.currentPresetId = packet.preset;
+      if (paramsChanged) sim.resetSimulation();
+      sim.isDemo = false;
+      sim.state = packet.state;
+      sim.running = packet.running;
+      sim.actualTrail = packet.trail;
+      sim.recorder.samples = packet.samples;
+      sim.recorder.lastSampleT = packet.samples.at(-1)?.t ?? -Infinity;
+
+      if (changed) this.app.syncControlsFromParams();
+      if (this.app.activeView === 'lab') {
+        this.app.renderFrame();
+        this.app.updateTelemetry();
+        this.app.renderCharts();
+      }
+      if (!first && !paramsChanged && previousStatus !== packet.state.status &&
+          ['completed', 'collided', 'captured', 'timeout'].includes(packet.state.status)) {
+        this.app._onSimulationFinished();
+        if (this.app.activeView === 'report') this.app.refreshReportView();
+      }
+      this.ui.roomStatus.textContent = `房间 ${packet.room} · ${packet.people.length} 人在线${packet.lastAction ? ` · 最近操作 ${packet.lastAction}` : ''}`;
+      this.ui.roomMembers.textContent = packet.people.length ? `在线成员：${packet.people.join('、')}` : '';
+    }
+
+    async toggleSensor() {
+      if (this.sensorActive) {
+        this.stopSensor();
+        return;
+      }
+      if (this.sensorPending) return;
+      if (!window.isSecureContext || typeof window.DeviceMotionEvent === 'undefined') {
+        this.ui.sensorStatus.textContent = '请在支持体感传感器的手机上，通过 HTTPS 打开网页。';
+        return;
+      }
+
+      this.sensorPending = true;
+      this.ui.btnSensorToggle.disabled = true;
+      try {
+        const request = window.DeviceMotionEvent.requestPermission;
+        if (typeof request === 'function' && await request.call(window.DeviceMotionEvent) !== 'granted') {
+          this.ui.sensorStatus.textContent = '设备传感器权限未授权。';
+          return;
+        }
+        this.sensorActive = true;
+        this.sensorBase = null;
+        this.ui.btnSensorToggle.textContent = '停止读取';
+        this.ui.sensorStatus.textContent = '等待设备数据，请轻微倾斜手机。';
+        window.addEventListener('devicemotion', this.onMotion);
+      } catch {
+        this.ui.sensorStatus.textContent = '无法取得传感器权限，请检查浏览器设置。';
+      } finally {
+        this.sensorPending = false;
+        this.ui.btnSensorToggle.disabled = false;
+      }
+    }
+
+    stopSensor() {
+      if (!this.sensorActive) return;
+      window.removeEventListener('devicemotion', this.onMotion);
+      this.sensorActive = false;
+      this.sensorSample = null;
+      this.ui.btnSensorToggle.textContent = '读取传感器';
+      this.ui.btnSensorZero.disabled = true;
+      this.ui.btnSensorApply.disabled = true;
+      this.ui.sensorStatus.textContent = '已停止读取。';
+      this.ui.sensorValues.textContent = '加速度读数待采集';
+    }
+
+    acceptMotion(event) {
+      const a = event.accelerationIncludingGravity;
+      if (!a || ![a.x, a.y, a.z].every(Number.isFinite) || Math.hypot(a.x, a.y, a.z) < 1) return;
+      const time = performance.now();
+      if (this.sensorSample && time - this.sensorSample.time < 80) return;
+      const pitch = Math.atan2(a.y, Math.hypot(a.x, a.z)) * 180 / Math.PI;
+      this.sensorSample = { time, pitch };
+      if (!this.sensorBase) this.zeroSensor();
+      const angle = this.sensorAngle();
+      this.ui.btnSensorZero.disabled = false;
+      this.ui.btnSensorApply.disabled = false;
+      this.ui.sensorStatus.textContent = `实时读取中 · 建议入射角 ${angle}°`;
+      this.ui.sensorValues.textContent = `含重力加速度 X ${a.x.toFixed(2)}、Y ${a.y.toFixed(2)}、Z ${a.z.toFixed(2)} m/s² · 相对倾角 ${(pitch - this.sensorBase.pitch).toFixed(1)}°`;
+    }
+
+    zeroSensor() {
+      if (!this.sensorSample || performance.now() - this.sensorSample.time > 3000) return;
+      this.sensorBase = { pitch: this.sensorSample.pitch, angle: this.app.sim.params.shipAngleDeg };
+    }
+
+    sensorAngle() {
+      return (Math.round(this.sensorBase.angle + this.sensorSample.pitch - this.sensorBase.pitch) % 360 + 360) % 360;
+    }
+
+    applySensor() {
+      if (!this.sensorSample || performance.now() - this.sensorSample.time > 3000) {
+        this.ui.sensorStatus.textContent = '传感器数据已过期，请先移动手机获取新读数。';
+        return;
+      }
+      const angleInput = document.getElementById('num_shipAngleDeg');
+      if (angleInput.disabled || this.app.sim.activeMission) {
+        this.ui.sensorStatus.textContent = '请在自由实验中应用传感器数据。';
+        return;
+      }
+      if (this.app.sim.running) {
+        this.ui.sensorStatus.textContent = '请暂停飞掠后再应用新的入射角。';
+        return;
+      }
+      const angle = this.sensorAngle();
+      angleInput.value = angle;
+      angleInput.dispatchEvent(new Event('change', { bubbles: true }));
+      this.app.showToast(`传感器入射角 ${angle}°`);
+    }
+  }
+
   const UIController = {
     sim: null,
     renderer: null,
@@ -4884,6 +5242,7 @@ input[type="range"]::-moz-range-thumb { width: 9px; height: 9px; border: 2px sol
     init() {
       this.sim = new SimulationState();
       this._runOpeningDemo();
+      this.extensions = new LabExtensions(this);
 
       const canvas = document.getElementById('simCanvas');
       this.renderer = new SimulationRenderer(canvas, {
@@ -4954,7 +5313,7 @@ input[type="range"]::-moz-range-thumb { width: 9px; height: 9px; border: 2px sol
       const loop = (ts) => {
         const dt = Math.min(0.05, (ts - this.lastTs) / 1000);
         this.lastTs = ts;
-        if (this.sim.running) {
+        if (this.sim.running && !this.extensions.room) {
           const wasRunning = this.sim.running;
           this.sim.stepPhysics(dt);
           this.renderFrame();
@@ -5006,6 +5365,7 @@ input[type="range"]::-moz-range-thumb { width: 9px; height: 9px; border: 2px sol
         requestAnimationFrame(() => {
           this.renderer.resize();
           this.renderFrame();
+          this.updateTelemetry();
           this.renderCharts();
         });
       } else if (viewName === 'missions') {
@@ -5029,12 +5389,7 @@ input[type="range"]::-moz-range-thumb { width: 9px; height: 9px; border: 2px sol
     },
 
     _bindParameterControls() {
-      const paramKeys = [
-        'planetMassMJ', 'planetRadiusRJ', 'planetSpeedKms', 'planetAngleDeg',
-        'shipSpeedKms', 'shipAngleDeg', 'impactOffsetRp'
-      ];
-
-      paramKeys.forEach(key => {
+      Object.keys(LAB_PARAMETER_RANGES).forEach(key => {
         const slider = document.getElementById(`range_${key}`);
         const num = document.getElementById(`num_${key}`);
         if (!slider || !num) return;
@@ -5048,6 +5403,7 @@ input[type="range"]::-moz-range-thumb { width: 9px; height: 9px; border: 2px sol
           slider.value = v;
           this._updateSliderFill(slider);
           num.value = v;
+          if (this.extensions.send('parameter', { key, value: v })) return;
           this.sim.updateParam(key, v);
           this._highlightActivePreset();
           this.renderFrame();
@@ -5055,7 +5411,17 @@ input[type="range"]::-moz-range-thumb { width: 9px; height: 9px; border: 2px sol
           this.renderCharts();
         };
 
-        slider.addEventListener('input', () => apply(slider.value));
+        slider.addEventListener('input', () => {
+          if (this.extensions.room) {
+            num.value = slider.value;
+            this._updateSliderFill(slider);
+          } else {
+            apply(slider.value);
+          }
+        });
+        slider.addEventListener('change', () => {
+          if (this.extensions.room) apply(slider.value);
+        });
         num.addEventListener('change', () => apply(num.value));
       });
 
@@ -5082,6 +5448,7 @@ input[type="range"]::-moz-range-thumb { width: 9px; height: 9px; border: 2px sol
       });
       presets.addEventListener('change', () => {
         if (!presets.value) return;
+        if (this.extensions.send('preset', { preset: presets.value })) return;
         const preset = PRESETS[presets.value];
         this.sim.loadPreset(preset.id);
         this.renderer.resetView();
@@ -5108,6 +5475,7 @@ input[type="range"]::-moz-range-thumb { width: 9px; height: 9px; border: 2px sol
 
       // 参数重置
       document.getElementById('btnResetParams').addEventListener('click', () => {
+        if (this.extensions.send('preset', { preset: 'slingshot_accel' })) return;
         if (this.sim.activeMission) {
           this.sim.startMission(this.sim.activeMission.id);
         } else {
@@ -5130,11 +5498,7 @@ input[type="range"]::-moz-range-thumb { width: 9px; height: 9px; border: 2px sol
     syncControlsFromParams() {
       const p = this.sim.params;
       const constraints = this.sim.activeMission ? (this.sim.activeMission.constraints || {}) : {};
-      const paramKeys = [
-        'planetMassMJ', 'planetRadiusRJ', 'planetSpeedKms', 'planetAngleDeg',
-        'shipSpeedKms', 'shipAngleDeg', 'impactOffsetRp'
-      ];
-      paramKeys.forEach(key => {
+      Object.keys(LAB_PARAMETER_RANGES).forEach(key => {
         const slider = document.getElementById(`range_${key}`);
         const num = document.getElementById(`num_${key}`);
         const lbl = document.getElementById(`lbl_${key}`);
@@ -5171,25 +5535,22 @@ input[type="range"]::-moz-range-thumb { width: 9px; height: 9px; border: 2px sol
     _bindPlaybackControls() {
       const btnPlay = document.getElementById('btnPlayPause');
       btnPlay.addEventListener('click', () => {
-        if (!['ready', 'running'].includes(this.sim.state.status)) {
-          this.sim.resetSimulation();
-        }
         this._hideOnboarding();
-        this.sim.running = true;
-        if (this.sim.running && this.sim.state.status === 'ready') {
-          this.sim.state.status = 'running';
-        }
+        if (this.extensions.send('play')) return;
+        this.sim.play();
         this.renderFrame();
         this.updateTelemetry();
         this.renderCharts();
       });
 
       document.getElementById('btnPause').addEventListener('click', () => {
+        if (this.extensions.send('pause')) return;
         this.sim.running = false;
         this.updateTelemetry();
       });
 
       document.getElementById('btnStep').addEventListener('click', () => {
+        if (this.extensions.send('step')) return;
         if (this.sim.state.collided || this.sim.state.status === 'completed') return;
         this.sim.singleStep();
         this.renderFrame();
@@ -5201,6 +5562,7 @@ input[type="range"]::-moz-range-thumb { width: 9px; height: 9px; border: 2px sol
       });
 
       document.getElementById('btnRestart').addEventListener('click', () => {
+        if (this.extensions.send('reset')) return;
         this.sim.resetSimulation();
         this.renderFrame();
         this.updateTelemetry();
@@ -5208,7 +5570,9 @@ input[type="range"]::-moz-range-thumb { width: 9px; height: 9px; border: 2px sol
       });
 
       document.getElementById('selectTimeScale').addEventListener('change', (e) => {
-        this.sim.updateParam('timeScale', Number(e.target.value));
+        const value = Number(e.target.value);
+        if (this.extensions.send('parameter', { key: 'timeScale', value })) return;
+        this.sim.updateParam('timeScale', value);
       });
 
       document.getElementById('btnZoomIn').addEventListener('click', () => {
@@ -5290,7 +5654,7 @@ input[type="range"]::-moz-range-thumb { width: 9px; height: 9px; border: 2px sol
       note.textContent = this.sim.visuals.teachingEnlarge
         ? '教学放大 2.2× · 虚线标示真实半径'
         : '行星示意放大 · 虚线标示真实半径';
-      const canDragInit = !this.sim.running && this.sim.state.t === 0;
+      const canDragInit = !this.extensions.room && !this.sim.running && this.sim.state.t === 0;
       this.renderer.render({
         state: this.sim.state,
         params: this.sim.params,
@@ -5541,6 +5905,7 @@ input[type="range"]::-moz-range-thumb { width: 9px; height: 9px; border: 2px sol
 
       wrap.querySelectorAll('[data-start-mission]').forEach(btn => {
         btn.addEventListener('click', () => {
+          this.extensions.leaveRoom();
           this.sim.startMission(btn.dataset.startMission);
           this.renderer.resetView();
           this.syncControlsFromParams();
@@ -5819,6 +6184,7 @@ input[type="range"]::-moz-range-thumb { width: 9px; height: 9px; border: 2px sol
 
   // 暴露便于自动化测试与调试
   global.GravityApp = UIController;
+  global.GravitySession = { SimulationState, parameterRanges: LAB_PARAMETER_RANGES, timeScales: LAB_TIME_SCALES };
   window.addEventListener('DOMContentLoaded', () => UIController.init());
 })(typeof window !== 'undefined' ? window : globalThis);
 
