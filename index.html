@@ -2852,9 +2852,9 @@ input[type="range"]::-moz-range-thumb { width: 9px; height: 9px; border: 2px sol
         timeScale: 5000
       },
       hints: [
-        '当前横向偏移为负，飞船从行星前方掠过，会产生减速而非加速！',
-        '要实现加速，需让飞船从行星运动方向的“后方”绕过（将横向偏移调为正值，如 +5 ~ +8 Rp，入射角调至 50°~75°）。',
-        '越靠近行星（同时保持安全不撞击），偏转角越大，速度增益越显著。'
+        '先比较飞掠前后的等距采样结果，确认当前配置的净增益。',
+        '本关可从已验证的一组设置入手：飞船初速度 14 km/s，入射角 65°，横向偏移 +6.0 Rp，行星质量和半径均为木星基准值。',
+        '改变入射角或偏移后，先确认预测轨迹安全，再比较净增益。'
       ],
       targetZone: null,
       evaluateCriteria: {
@@ -3020,11 +3020,8 @@ input[type="range"]::-moz-range-thumb { width: 9px; height: 9px; border: 2px sol
         score += dvScore;
         if (!dvOk) {
           reasons.push(`当前远端速度增量为 ${dvVal >= 0 ? '+' : ''}${dvVal.toFixed(2)} km/s，未达到 +10.0 km/s 目标。`);
-          if (dvVal <= 0) {
-            suggestions.push('你目前从行星前方掠过导致减速！请将横向偏移设为正值（如 +5 ~ +8 Rp），从行星后方绕行。');
-          } else {
-            suggestions.push('尝试调整入射角度至 55°~75° 并将横向偏移调至 +5 ~ +8 Rp 以提升增益。');
-          }
+          const example = mission.verifiedSolution;
+          suggestions.push(`可参考本关已验证的一组设置：飞船初速度 ${example.shipSpeedKms} km/s、入射角 ${example.shipAngleDeg}°、横向偏移 ${example.impactOffsetRp} Rp，行星质量和半径均为木星基准值。先查看预测轨迹，再运行比较净增益。`);
         }
         passed = safeOk && dvOk && summary.outboundCaptured;
         if (passed) {
@@ -4213,10 +4210,14 @@ input[type="range"]::-moz-range-thumb { width: 9px; height: 9px; border: 2px sol
           const nextB = b >= 0 ? (b + 3).toFixed(1) : (b - 3).toFixed(1);
           liveDiag = `\n\n⚠️ **针对当前碰撞的调参建议**：当前横向偏移 b = ${b} Rp 偏小导致撞击，建议先将 b 调至约 ${nextB} Rp 并观察虚线预测轨迹安全绕过行星。`;
         } else if (activeMission.id === 'level2') {
-          if (hasNetDv && dv < 10) {
-            liveDiag = `\n\n📊 **当前增益诊断**：实测远端 Δv = ${dv >= 0 ? '+' : ''}${dv.toFixed(2)} km/s，距离 +10.0 km/s 目标还差 ${(10 - dv).toFixed(2)} km/s。${dv <= 0 ? '你目前从行星前方掠过（b < 0）导致减速，请将横向偏移 b 改为正值（建议 +6.0 Rp），入射角调至 65° 附近！' : '可略微缩小正偏移量至 +5.5 ~ +6.5 Rp 或将入射角调至 65° 附近。'}`;
-          } else if (!hasNetDv) {
-            liveDiag = `\n\n📊 **当前参数预判**：当前 b = ${b} Rp，入射角 = ${params.shipAngleDeg}°。${b <= 0 ? '提示：b ≤ 0 通常从行星前方绕过导致减速，建议先调为正值（+5.5 ~ +7.0 Rp）再运行。' : '请点击“▶ 开始”运行至飞掠完成以获取真实远端评分。'}`;
+          if (hasNetDv) {
+            const target = activeMission.evaluateCriteria.minDeltaVKms;
+            const targetFeedback = dv < target
+              ? `距净增益目标还差 ${(target - dv).toFixed(2)} km/s。可用上面的关卡示例作为对照，每次改一个参数再比较。`
+              : '净增益已达到本关要求，请同时查看最近距离和任务评分。';
+            liveDiag = `\n\n📊 **当前增益诊断**：实测远端 Δv = ${this._formatDeltaV(summary)}。${targetFeedback}`;
+          } else {
+            liveDiag = `\n\n📊 **当前配置**：b = ${b} Rp，入射角 = ${params.shipAngleDeg}°。先用预测轨迹检查安全距离，再运行到等距采样完成，根据实测 Δv 判断加减速。`;
           }
         } else if (activeMission.id === 'level1' && hasNetDv && summary.deflectionDeg < 25) {
           liveDiag = `\n\n📊 **当前偏转诊断**：当前偏转角仅 ${summary.deflectionDeg.toFixed(1)}°（目标 ≥ 25°），建议将 |b| 缩小至 6~8 Rp 或将初速度降至 20~24 km/s。`;
@@ -4270,32 +4271,31 @@ input[type="range"]::-moz-range-thumb { width: 9px; height: 9px; border: 2px sol
           analysis += '诊断结论：非束缚轨道但相对速度过慢导致仿真超时，建议增大相对速度差异。';
         } else if (!hasNetDv) {
           analysis += '诊断结论：请点击“▶ 开始”运行至飞船飞离远端参考距离，再评估永久净速度增益。';
-        } else if (vp < 0.05) {
+        } else if (vp === 0) {
           analysis += '诊断结论：静止行星对照实验，进出远端速率严格守恒（Δv ≈ 0），仅改变方向，完全合理。';
         } else if (dv > 0.5) {
           analysis += '诊断结论：成功观测到**引力辅助加速**！行星系相对速率守恒，太阳系通过矢量合成获得永久净加速。';
         } else if (dv < -0.5) {
-          analysis += '诊断结论：当前为**引力辅助减速**（从行星前方绕行），太阳系动能部分转移回行星。';
+          analysis += '诊断结论：当前为**引力辅助减速**，等距采样的出射速率低于入射速率。可对照行星运动方向，比较入射与出射相对速度在该方向上的分量。';
         } else {
-          analysis += '诊断结论：净速度变化较微弱，原因通常是 |b| 过大或初速度过高导致偏转角偏小。';
+          analysis += '诊断结论：本次等距采样的净速度变化较小。可比较相对速度在行星运动方向上的分量，并对照偏转角定位原因。';
         }
         return analysis;
       }
 
       // 5. 如何增加速度增益 / 为什么没加速
-      if (/增加.*增益|提高.*速度|怎么.*加速|最大.*加速|Δv|增益|没加速|速度没变|不明显/.test(q)) {
-        const tips = [];
-        if (vp < 0.5) {
-          tips.push(`⚠️ **检测到当前行星速度为 ${vp} km/s**：静止行星无法产生永久净加速！请先将「行星运动速度」调至 10~15 km/s（木星约 13.07 km/s）。`);
+      if (/增加.*增益|提高.*速度|怎么.*加速|最大.*加速|δv|增益|没加速|速度没变|不明显/.test(q)) {
+        let result = '尚未完成等距采样，运行至飞掠完成后即可比较净速度变化。';
+        if (hasNetDv) {
+          const change = Math.abs(dv) < 0.005 ? '速率基本不变' : (dv > 0 ? '净加速' : '净减速');
+          result = `本次等距实测 Δv = ${this._formatDeltaV(summary)}，结果为${change}。`;
         }
-        if (b < 0 && vp >= 0.5) {
-          tips.push(`⚠️ **检测到当前横向偏移 b = ${b} Rp < 0**：飞船正从行星前方绕过导致减速，请将 b 调为正值（建议 +5.5 ~ +7.5 Rp）从行星后方绕行！`);
-        }
-        if (Math.abs(b) > 15) {
-          tips.push(`⚠️ **检测到当前 |b| = ${Math.abs(b)} Rp 偏大**：距离过远导致偏转角微弱，建议缩小至 +5.5 ~ +8.0 Rp。`);
-        }
-        const extra = tips.length ? `\n\n**针对你当前参数的立即可行调整**：\n${tips.join('\n')}` : '';
-        return `引力弹弓最大速度增益满足 Δv_max = 2 V_planet · sin(δ/2)，提升增益的四个关键杠杆：\n1. **从行星后方绕行**：保持横向偏移 b 为正值（默认几何下 +5.5 ~ +7.5 Rp）；\n2. **增大偏转角 δ**：在确保安全不碰撞（r_min > 1.2 Rp）前提下缩小 |b|，或增大行星质量；\n3. **提高行星速度**：增大 V_planet；\n4. **匹配入射角**：将入射角调至 55°~75° 附近，使出射相对速度顺着行星运动方向甩出。${extra}`;
+
+        const nextStep = vp === 0
+          ? '当前为静止行星对照。可只改变行星运动速度，再分别记录两组等距 Δv。'
+          : `当前偏移 b = ${b} Rp，入射角 = ${params.shipAngleDeg}°。可固定一个参数、微调另一个，先用预测轨迹检查最近距离，再用完成等距采样后的 Δv 比较增益。`;
+
+        return `${result}\n\n**调参依据**：比较飞掠前后，相对速度在行星运动方向上的分量。这个分量增大时，太阳系速率增大。横向偏移的效果取决于入射方向和行星运动方向。\n\n${nextStep}`;
       }
 
       // 6. 为什么飞掠距离过远效果不明显
@@ -4315,12 +4315,12 @@ input[type="range"]::-moz-range-thumb { width: 9px; height: 9px; border: 2px sol
 
       // 9. 参考系差异
       if (/参考系|相对速度|坐标|转换/.test(q)) {
-        return `两个参考系通过伽利略速度变换联系：**v_ship = V_planet + u_relative**。\n• **行星参考系**：行星静止居中，飞船沿对称双曲线偏转，远端 |u_in| = |u_out|。\n• **太阳参考系**：将偏转后的 u_out 与行星速度 V_planet 做矢量合成；若 u_out 转向与 V_planet 同向则加速，反向则减速。\n\n你可以随时在左侧切换参考系，这仅改变观察视角，绝不改变真实物理状态。`;
+        return `两个参考系通过伽利略速度变换联系：**v_ship = V_planet + u_relative**。\n• **行星参考系**：行星静止居中，飞船沿对称双曲线偏转，远端 |u_in| = |u_out|。\n• **太阳参考系**：将入射和出射的相对速度分别与行星速度 V_planet 作矢量合成。等距条件下，相对速度在行星运动方向上的分量增大时，太阳系速率增加。\n\n你可以随时在左侧切换参考系，这仅改变观察视角，绝不改变真实物理状态。`;
       }
 
       // 10. 什么是引力弹弓 / 为什么飞船能够加速
       if (/什么是|原理|为什么.*加速|引力弹弓|引力辅助/.test(q)) {
-        return `**引力弹弓（Gravity Assist）**是利用运动行星引力场改变飞船速度大小与方向的无燃料变轨技术。\n\n**核心物理机制**：飞船从运动行星后方掠过时，在行星参考系中相对速率不变但方向发生偏转（类似网球与迎面驶来火车的弹性碰撞）；转换回太阳参考系后，偏转后的相对速度与行星公转速度 V_planet 矢量叠加，从而获得显著的永久净加速。`;
+        return `**引力弹弓（Gravity Assist）**是利用运动行星引力场改变飞船速度大小与方向的无燃料变轨技术。\n\n**核心物理机制**：飞掠改变相对速度的方向。行星参考系中，等距入射和出射时的相对速率近似相等。把入射和出射相对速度分别与行星速度 V_planet 合成，可以看到太阳系下的速率变化。`;
       }
 
       // 11. 兜底回复
